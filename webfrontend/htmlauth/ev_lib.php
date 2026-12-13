@@ -6850,7 +6850,7 @@ function ev_befehl_ausfuehren($aktion, array $p, $quelle = 'http')
             array((string) $lp, rawurlencode($klar), rawurlencode($zeit)), $b['pfad']);
     }
 
-    /* Wurde die Eingabe gerundet? Dann wird es GESAGT (CLAUDE.md Abschnitt 4) - nur bei den Befehlsarten,
+    /* Wurde die Eingabe gerundet? Dann wird es GESAGT (Hausregeln Abschnitt 4) - nur bei den Befehlsarten,
      * bei denen $klar dieselbe Zahl ist. */
     $gerundet = '';
     if (in_array($b['pruef'], array('ganz', 'plan', 'liste', 'planziel'), true)
