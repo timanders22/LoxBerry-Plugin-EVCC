@@ -39,13 +39,10 @@ function ev_reiter_abgleich()
     if (!is_file($datei)) { return array(-1, 0, ev_t('TEST.A_REITER_NICHT_LESBAR')); }
     $t = (string) @file_get_contents($datei);
 
-    /* Das Muster steht als  '/^tab-(settings|mqtt|loxone|test|log)$/'  in der
-     * Datei. Die erste Fassung dieser Zeile verlangte einen Backslash vor dem
-     * Dollarzeichen, den es dort nicht gibt - die Positivliste blieb leer, und
-     * die Pruefung meldete ALLE Reiter als fehlend. Ein rotes Kreuz, das
-     * nichts bedeutet. Gefunden hat es die Abnahme am gerenderten HTML. */
+    /* Das Muster steht als  '/^tab-(settings|mqtt|loxone|test|log)\z/'  in der
+     * Datei; aeltere Fassungen enden auf $. Beide Schreibweisen gelten. */
     $liste = array();
-    if (preg_match('#\^tab-\(([a-z|]+)\)\$#', $t, $m)) {
+    if (preg_match('#\^tab-\(([a-z|]+)\)(?:\$|\\\\z)#', $t, $m)) {
         $liste = explode('|', $m[1]);
     }
     preg_match_all('#data-ziel="tab-([a-z]+)"#', $t, $m1);
