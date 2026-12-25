@@ -9,6 +9,15 @@ Weg nach Loxone: EVCC rechnet in Watt und veröffentlicht unter eigenen Namen,
 der Energiemanager will Kilowatt an vier bestimmten Anschlüssen. Dieses Plugin
 ist der Übersetzer dazwischen.
 
+## Neu in 0.9.69
+
+- **Berichtigt – ungültige Angaben zur Sprachausgabe:** Steht in der Konfigurationsdatei ein ungültiger Wert (etwa der Port 0 nach einer Bearbeitung von Hand), gilt die Ansage als ausgeschaltet. Bisher arbeitete das Plugin mit dem ungültigen Wert weiter. Der gelbe Kasten über den Reitern nennt das Feld und den Stand, der wirklich gilt.
+- **Neu – Reiter Schaubild:** Er zeigt jeden Ladepunkt mit Fahrzeug, Lademodus, Leistung und Ladeplan, den Ladestand von Fahrzeugen und Hausspeicher als Ring, die Strompreise der kommenden Stunden mit der Preisgrenze zum Ziehen, die gesendeten Ladepläne mit Ziel und Uhrzeit, den Energiefluss und die Statistik. Schalten aus dem Schaubild ist ab Werk aus, und der Haken „Steuerung aus Loxone zulassen“ gilt weiter; der Probelauf zeigt, was gesendet würde. Weist die Schreiber-Wache fremde Schreiber ab, braucht das Schaubild den Eintrag „schaubild“ in der Liste der erlaubten Schreiber. Darunter stehen die letzten 20 Befehle mit Quelle und Ergebnis.
+- **Berichtigt:** Nach einem Befehl aus Loxone fehlten Strompreise, Prognose und Statistik bis zum nächsten Abruf (`PREIS_OK=0`). Sie bleiben jetzt stehen, nur der übrige Zustand wird neu geholt.
+- Beschriftungen sind mit ihrem Eingabefeld verbunden: Ein Klick auf den Text setzt den Cursor in das Feld, und ein Vorleseprogramm nennt es.
+- Kommt ein Eingabewert als Liste statt als Text, antwortet das Plugin mit „400“ und einer Erklärung statt mit einer PHP-Meldung.
+- Reiter *Test*: Ist ein Eintrag der Sprachausgabe ungültig, nennt die Prüfzeile ihn samt Grund. Bisher stand dort nur, dass die Ansage aus ist.
+
 ## Neu in 0.9.68
 
 - Gemeinsames Sprachmodul 1.5.1 (Beitrag von Liver64, AWM-Abfuhr PR #4): Ist das Plugin Sonos4Lox auf demselben LoxBerry installiert und sind dort Zonen eingerichtet, wird die Sonos-Zone (Sprachausgabe und weitere Ausgabeziele) aus einer Liste gewählt statt von Hand eingetippt. Ohne Sonos4Lox bleibt das Eingabefeld. Ein gespeicherter Zonenname, den Sonos4Lox nicht mehr kennt, bleibt erhalten und wählbar.

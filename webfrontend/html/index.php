@@ -44,6 +44,8 @@
  * Schaltbefehle weiter.
  */
 
+require_once __DIR__ . '/eingaben.php';
+eingaben_pruefen();
 error_reporting(E_ALL & ~E_DEPRECATED & ~E_NOTICE);
 ini_set('display_errors', '0');
 header('Cache-Control: no-store');
@@ -110,6 +112,7 @@ if ($ev_lib === '') {
     exit;
 }
 require_once $ev_lib;
+schaubild_band_http('aktion', array('lp', 'wert', 'stunden', 'von'), array('status', 'json', 'roh', 'wert', 'befehle'));
 
 /**
  * Noch gar keine Daten? Dann HTTP 503 mit Grund (C5, seit 0.9.34; Regeln/07
@@ -231,7 +234,7 @@ if ($soll === '') {
     // soll es unterscheiden koennen - preisgegeben wird dabei nichts.
     ev_ende(503, 'EVCC;OK=0;GRUND=KEIN_TOKEN_EINGERICHTET');
 }
-if (!hash_equals($soll, $ist)) {
+if (!schaubild_band_frei(hash_equals($soll, $ist))) {
     // Bewusst keine Auskunft darueber, ob das Token zu kurz, zu lang oder
     // schlicht falsch war.
     if ($ev_selftest) { ev_ende(403, 'SELFTEST;OK=0;ERR=TOKEN'); }

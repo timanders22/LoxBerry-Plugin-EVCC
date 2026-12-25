@@ -205,6 +205,9 @@ function ev_pruefungen()
     $z[] = ev_pruefzeile($ev_la ? 0 : 1, ev_e(sicherung_t('K_LADE_FRAGE', $ev_lb)),
         $ev_la ? implode(' ', sicherung_lade_saetze($ev_lb, $ev_la)) : ev_e(sicherung_t('K_LADE_KEINE', $ev_lb)));
 
+    list($ev_sb_ok, $ev_sb_satz) = schaubild_pruefzeile(require __DIR__ . '/schaubild_linie.php');
+    $z[] = ev_pruefzeile($ev_sb_ok ? 1 : 0, ev_t('SCHAUBILD.PRUEFUNG'), ev_e($ev_sb_satz));
+
     /* ---- EVCC selbst ---- */
     if (ev_dienst_vorhanden()) {
         /* Eine Entwicklerfassung ist kein Fehler - aber sie soll nicht

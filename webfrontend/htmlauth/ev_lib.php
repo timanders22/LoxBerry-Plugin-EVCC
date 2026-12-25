@@ -45,6 +45,7 @@ require_once __DIR__ . '/meldung.php';     // Statusmeldungen an SignalBot (seit
  * sichern" und "Einstellungen zurueckspielen" verhalten sich in allen Plugins des Hauses gleich. Liegt neben
  * dieser Datei und schuetzt sich selbst gegen doppeltes Laden. */
 require_once __DIR__ . '/sicherung.php';
+require_once __DIR__ . '/schaubild.php';
 require_once __DIR__ . '/haus_bereiche.php';     // gemeinsame Bereiche unter haus/ (seit 0.9.66, Regeln/07)
 
 /* ==================================================================
@@ -455,6 +456,7 @@ function ev_vorgaben()
         'meldung'            => meld_vorgaben(ev_meld_haken_vorgabe(), ev_meld_haken_vorgabe()),     // 0.9.66: Meldungen an SignalBot, ab Werk aus
         'tts'               => ansage_werk_block(),     // 0.9.50: nie gesetzt = ab Werk EIN; ein gespeicherter Block bleibt
         'ansage_regeln'     => ansage_regeln_vorgaben(),
+        'schaubild'          => schaubild_vorgaben(),
         'ansage_token_herkunft' => array(),     // nie in einer Sicherung
     );
 }
@@ -740,12 +742,20 @@ function ev_lade_b($maskiert = true)
     return $b;
 }
 
+/** Der verwendete Stand mit dem Sprachblock, wie er im Betrieb gilt (ein ungueltiger als 'aus'). */
+function ev_lade_verwendet($cfg = null)
+{
+    if (!is_array($cfg)) { $cfg = ev_config(false); }
+    if (is_array($cfg) && array_key_exists('tts', $cfg)) { $cfg['tts'] = ev_tts($cfg); }
+    return $cfg;
+}
+
 /** Die Lade-Beanstandungen: rohe Dateiwerte gegen den verwendeten Stand ($cfg, sonst ev_config(false)). */
 function ev_lade_beanstandungen($cfg = null, $maskiert = true)
 {
     $d = ev_lade_roh();
     if ($d === null) { return array(); }
-    return sicherung_lade_beanstandungen(ev_lade_b($maskiert), $d, is_array($cfg) ? $cfg : ev_config(false));
+    return sicherung_lade_beanstandungen(ev_lade_b($maskiert), $d, ev_lade_verwendet($cfg));
 }
 
 /** Vor dem Schreiben: jedes beanstandete Feld, das $cfg nicht geaendert hat, bekommt seinen Dateiwert zurueck. */
@@ -753,7 +763,7 @@ function ev_lade_behalten(array $cfg)
 {
     $d = ev_lade_roh();
     if ($d === null) { return $cfg; }
-    $v = ev_config(false);
+    $v = ev_lade_verwendet();
     list($cfg, ) = sicherung_lade_behalten($cfg, $d, $v, sicherung_lade_beanstandungen(ev_lade_b(false), $d, $v));
     return $cfg;
 }
@@ -1952,6 +1962,14 @@ function ev_modus_nr($text)
  * Ladung beendete statt abgewiesen zu werden. Nach der Berichtigung rief sie
  * niemand mehr; eine Funktion, die nur noch ein Kommentar rechtfertigt, wird
  * entfernt und nicht aufgehoben. Die Zuordnung steht in ev_modus_liste(). */
+
+/** Nach einem Befehl: der naechste Abruf holt neu, Preise und Prognose im Stand bleiben erhalten. */
+function ev_state_veraltet()
+{
+    $f = ev_tmpdir() . '/state.json';
+    if (is_file($f) && !@touch($f, time() - 86400)) { @unlink($f); }
+    clearstatcache(true, $f);
+}
 
 /** Die Fahrzeugnamen aus dem Zustand, in stabiler Reihenfolge. */
 function ev_fahrzeugnamen($st = null)
@@ -4508,8 +4526,7 @@ function ev_bremse_nachreichen()
         }
     }
     if ($gesendet > 0) {
-        // Der zwischengespeicherte Zustand ist jetzt veraltet (wie im Endpunkt).
-        @unlink(ev_tmpdir() . '/state.json');
+        ev_state_veraltet();
     }
     return $gesendet;
 }
@@ -5024,6 +5041,7 @@ function ev_wert_pruefen($schluessel, $wert)
         return ansage_regeln_wert($wert, $ev_tg) !== null;
     }
     if ($schluessel === 'ansage_token_herkunft') { return is_array($wert); }
+    if ($schluessel === 'schaubild') { return schaubild_block_ok($wert); }
     if ($schluessel === 'meldung') { return !meld_block_pruefen($wert, ev_meld_anlaesse()); }     // 0.9.66
     /* NICHT getrimmt (C9, seit 0.9.34): ein Wert mit Leerzeichen am Rand wird
      * abgewiesen, nicht zurechtgebogen (Regeln/05, Ergaenzung 24.09.2026).
@@ -5209,6 +5227,7 @@ function ev_sicherung_beschreibung()
             }),
         'ansage_regeln' => sicherung_block(array_keys(ansage_regeln_vorgaben())),
         'meldung' => meld_sicherung_knoten(ev_meld_anlaesse(), ev_meld_k()),     // 0.9.66
+        'schaubild' => schaubild_sicherung_knoten(array('t' => 'ev_t')),
     );
     foreach (ev_sicherung_spaete_schluessel() as $s) {
         if (!isset($schluessel[$s])) { $schluessel[$s] = array(); }
@@ -5255,7 +5274,7 @@ function ev_sicherung_beschreibung()
 function ev_sicherung_spaete_schluessel()
 {
     return array_merge(ev_ansage_schluessel(), ev_wache_schluessel(),
-                       array('befehle_mqtt_ein', 'mqtt_vollsend_min'));
+                       array('befehle_mqtt_ein', 'mqtt_vollsend_min', 'schaubild'));
 }
 
 /**
@@ -5607,8 +5626,8 @@ function ev_ansage_senden($jetzt = null)
 function ev_tts($cfg = null)
 {
     $cfg = is_array($cfg) ? $cfg : ev_config();
-    list($t) = ansage_vervollstaendigen(isset($cfg['tts']) && is_array($cfg['tts']) ? $cfg['tts'] : array(), 'aus');
-    return $t;
+    list($t) = ansage_unbekannte_verwerfen(isset($cfg['tts']) && is_array($cfg['tts']) ? $cfg['tts'] : array());
+    return ansage_block_oder_aus($t, ev_ansage_modi());
 }
 
 /** Ist eine Ausgabeart gewaehlt? */
@@ -6903,8 +6922,7 @@ function ev_befehl_ausfuehren($aktion, array $p, $quelle = 'http')
             . 'nicht schreiben - die Bremse erkennt den letzten Befehl nicht.');
     }
     $ev_bfrei();
-    // Der zwischengespeicherte Zustand ist jetzt veraltet.
-    @unlink(ev_tmpdir() . '/state.json');
+    ev_state_veraltet();
     return array(200, $ev_antwort);
 }
 

@@ -6,6 +6,9 @@
  * fuer Loxone in webfrontend/html/index.php. Drei Aufgaben, drei Dateien.
  */
 
+require_once __DIR__ . '/eingaben.php';
+eingaben_pruefen(array('tts_ziel_art' => 1, 'tts_ziel_ein' => 1, 'tts_ziel_laut' => 1, 'tts_ziel_loeschen' => 1,
+    'tts_ziel_sprache' => 1, 'tts_ziel_wo' => 1));
 error_reporting(E_ALL & ~E_DEPRECATED & ~E_NOTICE);
 require_once __DIR__ . '/ev_lib.php';
 require_once __DIR__ . '/ev_test.php';
@@ -49,7 +52,7 @@ $GLOBALS['ev_konfig_lage_vorher'] = ev_konfig_lage();
    dieser Fehler steht zweimal in REGELN_1. Die Aufloesung ist nicht
    "Schleife oder Hand", sondern ausschreiben UND die Uebereinstimmung im
    Reiter Test nachpruefen lassen - das tut ev_reiter_abgleich(). */
-$ev_muster = '/^tab-(settings|mqtt|loxone|test|log)$/';
+$ev_muster = '/^tab-(settings|schaubild|mqtt|loxone|test|log)\z/';
 $ev_tab = preg_match($ev_muster, (string) (isset($_POST['activetab']) ? $_POST['activetab'] : ''))
     ? (string) $_POST['activetab'] : 'tab-settings';
 if (isset($_GET['form']) && preg_match($ev_muster, 'tab-' . $_GET['form'])) {
@@ -495,7 +498,7 @@ if ($ev_post && sicherung_lade_eingang($_POST) !== '') {
         $ev_fehler[] = ev_e(sicherung_t('K_LADE_HAKEN_FEHLT', $ev_lb));
     } else {
         $ev_ld = ev_lade_roh();
-        $ev_lv = ev_config(false);
+        $ev_lv = ev_lade_verwendet();
         $ev_un = array();
         if ($ev_ld !== null) {
             list($ev_lneu, $ev_un) = sicherung_lade_uebernehmen_stand($ev_ld, $ev_lv, sicherung_lade_beanstandungen($ev_lb, $ev_ld, $ev_lv));
@@ -509,6 +512,14 @@ if ($ev_post && sicherung_lade_eingang($_POST) !== '') {
             $ev_meldungen[] = sprintf(ev_e(sicherung_t('K_LADE_UEBERNOMMEN', $ev_lb)), ev_e(implode(', ', $ev_un)));
         }
     }
+}
+
+$ev_sb = require __DIR__ . '/schaubild_linie.php';
+$ev_sb_felder = ev_fmt() . '<input data-role="none" type="hidden" name="activetab" value="tab-schaubild">';
+if ($ev_post && isset($_POST['action']) && $_POST['action'] === 'schaubild') {
+    list($ev_sb_ok, $ev_sb_satz) = schaubild_absenden($ev_sb, $_POST);
+    if ($ev_sb_ok) { $ev_meldungen[] = ev_e($ev_sb_satz); } else { $ev_fehler[] = ev_e($ev_sb_satz); }
+    $ev_tab = 'tab-schaubild';
 }
 
 /* ================= JEDER POST ENDET MIT EINER UMLEITUNG (O1, seit 0.9.34) =================
@@ -530,6 +541,7 @@ if ($ev_post) {
     header('Location: index.php?form=' . substr($ev_tab, 4), true, 303);
     exit;
 }
+schaubild_abruf($ev_sb, $ev_sb_felder);
 $ev_einmal = ev_meldung_abholen();
 if ($ev_einmal !== null) {
     $ev_meldungen = array_merge($ev_meldungen, $ev_einmal['meldungen']);
@@ -580,6 +592,14 @@ if (class_exists('LBWeb', false)) {
 .sm-pre { background: #f4f4f4; border: 1px solid #ccc; padding: 10px; font-size: 0.85em;
     overflow: auto; margin: 8px 0; }
 .sm-knopfreihe { display: flex; flex-wrap: wrap; gap: 10px; margin: 10px 0 4px; align-items: stretch; }
+.sm-knopfreihe form { margin: 0; display: flex; flex-wrap: wrap; gap: 10px; max-width: 100%; }
+.sm-knopfreihe form > label, .sm-knopfreihe form > input { align-self: center; }
+@media (max-width: 640px) {
+    .sm-wrap .sm-knopfreihe .sm-btn, .sm-wrap a.sm-btn, .sm-wrap button.sm-btn { min-width: 0; max-width: 100%; box-sizing: border-box; white-space: normal; flex-shrink: 1; }
+    .sm-wrap select[data-role], .sm-wrap textarea[data-role], .sm-wrap input[data-role] { max-width: 100%; box-sizing: border-box; }
+    .sm-wrap label { white-space: normal; }
+    .sm-wrap code, .sm-wrap .sm-mono { overflow-wrap: anywhere; }
+}
 /* LoxBerry bringt jQuery Mobile mit. Das formatiert JEDES <button> mit eigenem
    Hintergrund UND eigenen Hover-Regeln. Ohne !important steht weisse Schrift
    auf hellgrauem Grund - und beim Ueberfahren weiss auf weiss. Die
@@ -711,6 +731,7 @@ $ev_lp_da = isset($ev_stand['roh']['loadpoints']) && is_array($ev_stand['roh']['
      Kommentar an dieser Stelle behauptete das Gegenteil. -->
 <div class="sm-tabs">
 	<a class="sm-tab<?= $ev_tab === 'tab-settings' ? ' sm-active' : '' ?>" data-ziel="tab-settings" href="index.php?form=settings"><?= ev_e(ev_t('REITER.EINSTELLUNGEN')) ?></a>
+	<a class="sm-tab<?= $ev_tab === 'tab-schaubild' ? ' sm-active' : '' ?>" data-ziel="tab-schaubild" href="index.php?form=schaubild"><?= ev_e(ev_t('SCHAUBILD.REITER')) ?></a>
 	<a class="sm-tab<?= $ev_tab === 'tab-mqtt' ? ' sm-active' : '' ?>" data-ziel="tab-mqtt"     href="index.php?form=mqtt"><?= ev_e(ev_t('REITER.MQTT')) ?></a>
 	<a class="sm-tab<?= $ev_tab === 'tab-loxone' ? ' sm-active' : '' ?>" data-ziel="tab-loxone"   href="index.php?form=loxone"><?= ev_e(ev_t('REITER.LOXONE')) ?></a>
 	<a class="sm-tab<?= $ev_tab === 'tab-test' ? ' sm-active' : '' ?>" data-ziel="tab-test"     href="index.php?form=test"><?= ev_e(ev_t('REITER.TEST')) ?></a>
@@ -971,6 +992,12 @@ if ($ev_altwerte) { ?>
     <button data-role="none" class="sm-btn sm-b-aktion" type="submit" name="ev_zurueck" value="1"><?= ev_t('EINST.K_ZURUECK') ?></button>
   </form>
 </div>
+</div>
+
+<!-- ================= Reiter: Schaubild ================= -->
+<div class="sm-seite<?= $ev_tab === 'tab-schaubild' ? ' sm-active' : '' ?>" id="tab-schaubild">
+<h2><?= ev_e(ev_t('SCHAUBILD.REITER')) ?></h2>
+<?= schaubild_reiter_html($ev_sb, $ev_sb_felder) ?>
 </div>
 
 <!-- ================= Reiter: MQTT ================= -->
@@ -1925,5 +1952,6 @@ $ev_zeilen = is_file($ev_lf) ? array_slice(file($ev_lf, FILE_IGNORE_NEW_LINES) ?
 	zeige(<?= json_encode($ev_tab) ?>);
 })();
 </script>
+<script src="beschriftung.js?v=<?= (int) @filemtime(__DIR__ . '/beschriftung.js') ?>" defer></script>
 <?php
 if (class_exists('LBWeb', false)) { LBWeb::lbfooter(); }
