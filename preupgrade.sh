@@ -6,6 +6,8 @@
 # [upgrade_daten] upgrade_daten.sh (neben diesem Skript) den ganzen Datenordner.
 UPGD_ORDNER="$3"; UPGD_WURZEL="$5"
 [ -f "$(dirname "$0")/upgrade_daten.sh" ] || { echo "<FAIL> Der Baustein upgrade_daten.sh fehlt neben $(basename "$0") - das Paket ist unvollstaendig, nichts angefasst."; exit 2; }
+# [upgrade_daten] Einstellungen und Dienstmerker festhalten; nach einem abgebrochenen Update zuerst dessen Stand herstellen.
+. "$(dirname "$0")/upgrade_daten.sh" && upgrade_daten_anfang "$UPGD_ORDNER" "$UPGD_WURZEL" "$(dirname "$0")"
 
 ARGV1=$1
 ARGV3=$3
@@ -87,7 +89,7 @@ if ! { date +%s > "$EV_MARKE"; } 2>/dev/null; then
     echo "<FAIL> $BASE/data/plugins pruefen. Das Update wird abgebrochen."
     exit 2
 fi
-trap 'ev_rc=$?; if [ "$ev_rc" = "2" ] && [ "$EV_MARKE_VORHER" = "0" ]; then rm -f "$EV_MARKE"; fi' EXIT
+trap 'ev_rc=$?; if [ "$ev_rc" = "2" ] && [ "$EV_MARKE_VORHER" = "0" ]; then rm -f "$EV_MARKE"; fi; upgd_ende "$ev_rc"' EXIT
 
 # Gruppe 4 / MQTT (0.9.45): die Befehlsbruecke anhalten. Die Marke liegt schon (oben) - der Waechter im
 # Minutentakt startet sie bis postupgrade.sh nicht neu; es ist dieselbe Marke, die befehlsbruecke.sh liest.

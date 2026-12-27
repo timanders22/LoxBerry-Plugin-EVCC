@@ -9,6 +9,14 @@ Weg nach Loxone: EVCC rechnet in Watt und veröffentlicht unter eigenen Namen,
 der Energiemanager will Kilowatt an vier bestimmten Anschlüssen. Dieses Plugin
 ist der Übersetzer dazwischen.
 
+## Neu in 0.9.71
+
+- **Neu – Zustand im Healthcheck des LoxBerry:** Das Plugin meldet dem LoxBerry selbst, ob es arbeitet. Geprüft wird, ob EVCC antwortet, ob es ohne Fehler gestartet ist, ob es einen Ladepunkt führt und ob die Einstellungen des Plugins lesbar sind. Zu sehen ist das in LoxBerry unter *Healthcheck*.
+- **Verlorene Einstellungen kommen von selbst zurück:** Ist die Einstellungsdatei nach einem Stromausfall leer oder beschädigt, holt das Plugin sie beim nächsten Abruf oder beim Öffnen der Seite unverändert aus der Zweitschrift zurück. Bisher blieb eine geleerte oder mit Nullbytes gefüllte Datei liegen.
+- Fehlt in der `general.json` die Angabe, ob das MQTT-Gateway von selbst startet (LoxBerry 3.0), gilt es jetzt wie bei LoxBerry selbst als eingeschaltet. Bisher meldete das Plugin dort zu Unrecht, das Gateway sei aus.
+- Wird eine abgebrochene Aktualisierung wiederholt, etwa nach einem Stromausfall, kommen Einstellungen und Daten auf den Stand davor zurück.
+- Springt die Uhr des LoxBerry während einer Aktualisierung zurück, ruht der Hintergrundlauf trotzdem bis zu ihrem Ende. Bisher konnte er mitten in der Aktualisierung anlaufen.
+
 ## Neu in 0.9.70
 
 - **Berichtigt:** Im Reiter *Test* war die Zeile zum Abgleich von Reiterleiste, Bereichen und Positivliste seit der letzten Fassung rot, obwohl nichts fehlte. Die Zeile suchte noch die frühere Schreibweise im eigenen Quelltext.

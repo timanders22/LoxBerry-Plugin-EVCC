@@ -47,6 +47,7 @@ require_once __DIR__ . '/meldung.php';     // Statusmeldungen an SignalBot (seit
 require_once __DIR__ . '/sicherung.php';
 require_once __DIR__ . '/schaubild.php';
 require_once __DIR__ . '/haus_bereiche.php';     // gemeinsame Bereiche unter haus/ (seit 0.9.66, Regeln/07)
+require_once __DIR__ . '/gesund.php';
 
 /* ==================================================================
  * Pfade und Protokoll
@@ -210,7 +211,7 @@ function ev_paths()
 function ev_tmpdir()
 {
     $p = ev_paths();
-    if (!is_dir($p['tmp'])) { @mkdir($p['tmp'], 0775, true); }
+    if (!is_dir($p['tmp']) && empty($GLOBALS['ev_nur_lesen'])) { @mkdir($p['tmp'], 0775, true); }
     return $p['tmp'];
 }
 
@@ -244,6 +245,7 @@ function ev_log($text)
  */
 function ev_log_wenn_neu($schluessel, $text)
 {
+    if (!empty($GLOBALS['ev_nur_lesen'])) { return; }
     static $merker = array();
     $schluessel = preg_replace('/[^a-z0-9_]/', '', $schluessel);
     if (array_key_exists($schluessel, $merker)) {
@@ -332,7 +334,7 @@ function ev_upgrade_laeuft()
     $roh = trim((string) @file_get_contents($m));
     if (preg_match('/^[0-9]{1,12}$/', $roh) !== 1) { return false; }
     $alter = time() - (int) $roh;
-    return $alter >= 0 && $alter < 3600;
+    return $alter >= -300 && $alter < 3600;
 }
 
 /**
@@ -400,13 +402,40 @@ function ev_konfig_lage()
 {
     $p = ev_paths();
     if (!is_file($p['config'])) { return 'fehlt'; }
-    $roh = trim((string) @file_get_contents($p['config']));
-    if ($roh === '' || $roh === '{}') { return 'leer'; }
-    $c = json_decode($roh, true);
+    $roh = trim((string) @file_get_contents($p['config']), " \t\r\n");
+    $c = $roh === '' ? array() : json_decode($roh, true);
     if (!is_array($c)) { return 'kaputt'; }
+    if (!$c) { return 'leer'; }
     if (!ev_config_hat_inhalt($c)) { return 'ohne_token'; }
     if (!is_string($c['aktionstoken']) || $c['aktionstoken'] === '') { return 'token_leer'; }
     return 'ok';
+}
+
+/**
+ * Fehlt evcc.json, ist sie leer, beschaedigt oder ohne Aktionstoken, kommt die Zweitschrift Byte fuer Byte zurueck;
+ * ein beschaedigter Stand bleibt als .kaputt liegen. Ruht waehrend einer Aktualisierung.
+ * Rueckgabe: '' (nichts zu tun oder keine Zweitschrift), 'geheilt', 'fehler'.
+ */
+function ev_config_heilen()
+{
+    $p = ev_paths();
+    $roh = is_file($p['config']) ? @file_get_contents($p['config']) : '';
+    $lage = ev_konfig_lage();
+    if ($roh === false || $lage === 'ok' || $lage === 'token_leer' || ev_upgrade_laeuft()) { return ''; }
+    $zs = ev_zweitschrift_lesen($p, true);
+    if ($zs === null && $lage !== 'ohne_token') { $zs = ev_zweitschrift_lesen($p, false); }
+    if ($zs === null || !ev_config_hat_inhalt($zs[0])) { return ''; }
+    $inhalt = @file_get_contents($zs[1]);
+    $kaputt = $lage === 'kaputt' || $lage === 'ohne_token';
+    if ($inhalt === false || ($kaputt && !ev_datei_schreiben($p['config'] . '.kaputt', $roh, 0600))
+        || !ev_datei_schreiben($p['config'], $inhalt, 0600)) {
+        ev_log_wenn_neu('heilung', 'FEHLER: ' . $p['config'] . ' (' . $lage . ') liess sich nicht aus der Zweitschrift '
+            . $zs[1] . ' zurueckholen - Platz und Rechte pruefen.');
+        return 'fehler';
+    }
+    ev_log('Konfiguration ' . $p['config'] . ' (' . $lage . ') aus der Zweitschrift ' . $zs[1] . ' zurueckgeholt'
+        . ($kaputt ? '; der bisherige Stand liegt als ' . basename($p['config']) . '.kaputt daneben.' : '.'));
+    return 'geheilt';
 }
 
 /* ==================================================================
@@ -485,8 +514,11 @@ function ev_vorgaben()
  */
 function ev_config($erzeugen = true)
 {
+    // Healthcheck und unangemeldeter Endpunkt schreiben nie.
+    if (!empty($GLOBALS['ev_nur_lesen']) || !empty($GLOBALS['ev_vom_endpunkt'])) { $erzeugen = false; }
+    $ev_heil = $erzeugen ? ev_config_heilen() : '';
     $p = ev_paths();
-    $roh = is_file($p['config']) ? trim((string) @file_get_contents($p['config'])) : '';
+    $roh = is_file($p['config']) ? trim((string) @file_get_contents($p['config']), " \t\r\n") : '';
     $cfg = null;
     $ziehen = false;
     $ev_geholt = '';
@@ -530,7 +562,7 @@ function ev_config($erzeugen = true)
             }
         }
     }
-    if ($ev_defekt && $erzeugen && !is_file($p['config'] . '.kaputt')) {
+    if ($ev_defekt && $erzeugen && $ev_heil === '' && !ev_upgrade_laeuft() && !is_file($p['config'] . '.kaputt')) {
         /* Die Kopie traegt Passwort und Aktionstoken wie das Original. Bis
          * 0.9.33 entstand sie per copy() mit 0666 & ~umask und bekam erst
          * danach 0600; jetzt Rechte vor dem Inhalt (C7). */
@@ -633,18 +665,11 @@ function ev_config($erzeugen = true)
             . 'geleert bleibt.');
     }
 
-    /* Die Zweitschrift EINMAL zurueckschreiben - und einmal melden.
-     *
-     * Zurueckgeschrieben wird nur, wo Schreiben erlaubt ist: der unangemeldete
-     * Endpunkt legt weiterhin nichts an, er arbeitet mit dem gelesenen Stand.
-     * Gemeldet wird ueber ev_log_wenn_neu - der Merker in /tmp haelt auch die
-     * naechsten Prozesse still.
-     *
-     * Geheilt wird, wenn die Datei fehlt, unbrauchbar ist (kaputt, ohne Token)
-     * oder nur '{}' traegt. Bis 0.9.33 blieb '{}' neben einer Zweitschrift mit
-     * Token fuer immer stehen, und jeder Aufruf zog die Zweitschrift erneut. */
+    /* Mit dem Stand der Zweitschrift gearbeitet: nur lesend (Endpunkt, Healthcheck, Aktualisierung), oder die
+     * Zweitschrift traegt selbst kein Aktionstoken (bis 0.9.33 moeglich) - dann wird ihr Stand hier geschrieben. */
     if ($ev_geholt !== '') {
-        $ev_heilen = $erzeugen && (!is_file($p['config']) || $ev_defekt || $roh === '{}');
+        $ev_heilen = $erzeugen && $ev_heil === '' && !ev_upgrade_laeuft()
+            && (!is_file($p['config']) || $ev_defekt || $roh === '{}');
         $ev_geheilt = $ev_heilen ? ev_config_write($cfg) : false;
         ev_log_wenn_neu('zweitschrift', 'Konfiguration aus der Zweitschrift '
             . $ev_geholt . ' geholt'
@@ -2429,12 +2454,11 @@ function ev_mqtt_zustand()
          * Kreuz, das nichts bedeutet, ist schlimmer als keine Pruefung: man
          * sucht dann dort. Fuenfter Fund dieser Klasse nach Midea2Lox 4.0.0,
          * ACTiKamera 1.9.2, Abfahrtsassistent und WaermepumpeCloud. */
+        $auto = null;
         foreach (array('Gatewayautostart', 'gatewayautostart') as $ak) {
-            if (isset($gen[$k][$ak])) {
-                $out['autostart'] = in_array((string) $gen[$k][$ak],
-                    array('1', 'true'), true) ? 1 : 0;
-            }
+            if (isset($gen[$k][$ak])) { $auto = $gen[$k][$ak]; }
         }
+        $out['autostart'] = gesund_autostart($auto) ? 1 : 0;
     }
     return $out;
 }
@@ -6447,76 +6471,56 @@ function ev_mqtt_hakenliste()
     return $aus;
 }
 
-/* ---------------- Gateway V2: Selbsttest der Haken (Nachtwelle N6, 0.9.48) ---------------- */
+/* ---------------- Healthcheck ---------------- */
 
-/**
- * Die Abos des MQTT-Gateways V2 aus config/system/subscriptions.json (Subscriptions[].Id je Thema, Noncached):
- * array(Thema => Noncached ja/nein), null = nicht lesbar. Form wie MGiSmart 1.1.28 mg_v2_abos() und Govee 0.9.30
- * gv_mqtt_v2_haken_lage(); die Datei liest ev_v2_haken_lage().
- */
-function ev_v2_abos($daten)
+/** Fakten fuer den Healthcheck aus dem Zwischenspeicher des Abrufs; Rueckgabe siehe Kopf von gesund.php.
+ *  bin/gesund_linie.php setzt ev_nur_lesen: kein Token, keine Heilung, kein Ordner, kein Protokoll. */
+function ev_gesund_lage()
 {
-    if (!is_array($daten)) {
-        return null;
+    $p = ev_paths();
+    $cfg = ev_config(false);
+    $f = $p['tmp'] . '/state.json';
+    $st = is_file($f) ? json_decode((string) @file_get_contents($f), true) : null;
+    $st = is_array($st) ? $st : array();
+    $alter = isset($st['stand']) && (int) $st['stand'] > 0 ? max(0, time() - (int) $st['stand']) : -1;
+    $e = ev_einrichtung($st);
+    $hier = in_array(parse_url((string) $cfg['url'], PHP_URL_HOST), array('127.0.0.1', 'localhost'), true);
+    $b = array();
+    $offen = '';
+    if ($alter < 0 && $hier && !is_file('/usr/bin/evcc')) {
+        $offen = ev_t('GESUND.KEIN_EVCC');
+    } elseif ($e['einrichtung'] === 0) {
+        $offen = ev_t('GESUND.EVCC_LEER');
     }
-    $liste = array();
-    foreach (array('Subscriptions', 'subscriptions') as $s) {
-        if (isset($daten[$s]) && is_array($daten[$s])) {
-            $liste = $daten[$s];
-            break;
+    if ($offen !== '') {
+        $b[] = gesund_b_einrichten($offen);
+    } else {
+        /* abruf.lock entsteht beim ersten Lauf nach dem Hochfahren (/tmp) - so lange wird schon gefragt. */
+        $alt = gesund_b_alter('ABRUF', $alter, max(300, 3 * (int) $cfg['takt']), null, gesund_dateialter($p['tmp'] . '/abruf.lock'));
+        $b[] = $alt;
+        if ($alt === null && $e['fatal'] !== '') {
+            $b[] = array(4, ev_t('GESUND.FATAL'));
+        } elseif ($alt === null && $e['ladepunkte'] === 0 && (int) $cfg['ladepunkte'] > 0) {
+            $b[] = array(4, ev_t('GESUND.KEIN_LADEPUNKT'));
         }
     }
-    $abo = array();
-    foreach ($liste as $e) {
-        if (!is_array($e)) {
-            continue;
-        }
-        $id = '';
-        foreach (array('Id', 'id', 'Topic', 'topic') as $k) {
-            if (isset($e[$k]) && is_string($e[$k])) {
-                $id = $e[$k];
-                break;
-            }
-        }
-        if ($id === '') {
-            continue;
-        }
-        $nc = false;
-        foreach (array('Noncached', 'noncached') as $k) {
-            if (isset($e[$k])) {
-                $nc = ($e[$k] === true || in_array(strtolower(trim((string) $e[$k])), array('1', 'true', 'yes', 'on'), true));
-            }
-        }
-        $abo[$id] = $nc;
-    }
-    return $abo;
+    $mqtt = !empty($cfg['mqtt_ein']);
+    return array('bereit' => $offen === '', 'befunde' => $b, 'gut' => gesund_gut('ABRUF', $alter),
+        'mqtt' => $mqtt ? 'udp' : '', 'haken' => $mqtt ? ev_v2_haken_soll() : null);
 }
 
-/**
- * Soll gegen Ist, rein (liest nichts): array(1|0, fehlt[], noncached_fehlt[], noncached_zu_viel[], angehakt, soll).
- * Soll je Zeile array('thema' => volles Thema, 'name' => Gateway-Name, 'noncached' => bool). Noncached wird in
- * beide Richtungen verglichen: fehlt es, reicht das Gateway einen gleichen Wert nicht weiter; steht es zu viel, geht
- * jeder Wert erneut an den Miniserver.
- */
+/* ---------------- Gateway V2: Selbsttest der Haken (Nachtwelle N6, 0.9.48) ---------------- */
+
+/** Die angehakten Themen des MQTT-Gateways V2 (gesund.php): Thema => Noncached, null = nicht lesbar. */
+function ev_v2_abos($daten)
+{
+    return gesund_abos($daten);
+}
+
+/** Soll gegen Ist (gesund.php): array(1|0, fehlt, noncached_fehlt, noncached_zu_viel, angehakt, soll). */
 function ev_v2_haken_abgleich(array $soll, array $abo)
 {
-    $fehlt = array();
-    $nc_fehlt = array();
-    $nc_zuviel = array();
-    $da = 0;
-    foreach ($soll as $e) {
-        if (!array_key_exists($e['thema'], $abo)) {
-            $fehlt[] = $e['name'];
-            continue;
-        }
-        $da++;
-        if ($e['noncached'] && !$abo[$e['thema']]) {
-            $nc_fehlt[] = $e['name'];
-        } elseif (!$e['noncached'] && $abo[$e['thema']]) {
-            $nc_zuviel[] = $e['name'];
-        }
-    }
-    return array(($fehlt || $nc_fehlt || $nc_zuviel) ? 0 : 1, $fehlt, $nc_fehlt, $nc_zuviel, $da, count($soll));
+    return gesund_haken_abgleich($soll, $abo);
 }
 
 /**

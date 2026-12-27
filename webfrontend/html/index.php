@@ -194,11 +194,9 @@ function ev_ende($code, $text, $fertig = false)
  * erzeugtem Token) und die Zweitschrift. Wer sich nicht ausweisen kann, legt
  * nichts an; nachgemessen am 04.09.2026, der Konfigordner blieb leer.
  *
- * Genau so weit reicht die Zusage. HINTER der Tokenpruefung darf die
- * Selbstheilung greifen - ev_state() und ev_felder() rufen ev_config() dann
- * ohne Einschraenkung, und eine fehlende Konfiguration wird aus der
- * Zweitschrift zurueckgeschrieben. Das ist der Hausstandard, und es steht
- * hier, damit der Satz oben nicht mehr verspricht, als er haelt. */
+ * ev_vom_endpunkt: auch hinter der Tokenpruefung liest ev_config() hier nur; eine
+ * verlorene Konfiguration holen die Oberflaeche und der Minutentakt zurueck. */
+$GLOBALS['ev_vom_endpunkt'] = true;
 /* bis 0.9.49 hiess dieses Feld $cfg: das LoxBerry-SDK ueberschreibt ein globales $cfg beim ersten Lesen von general.json (Ausfall MGiSmart 01.11.2026). */
 $ev_lauf_cfg = ev_config(false);
 

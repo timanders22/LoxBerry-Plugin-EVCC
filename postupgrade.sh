@@ -1,5 +1,10 @@
 #!/bin/bash
 # Laeuft als Benutzer loxberry, nach dem Update.
+# [upgrade_daten] Argumente des Installers festhalten und den Baustein laden; am Ende raeumt er den Stand
+# [upgrade_daten] fuer den Abbruchfall ab.
+UPGD_ORDNER="$3"; UPGD_WURZEL="$5"
+[ -f "$(dirname "$0")/upgrade_daten.sh" ] && . "$(dirname "$0")/upgrade_daten.sh"
+
 ARGV3=$3
 ARGV5=$5
 # Rueckfall, falls sudo die Umgebung ausgeraeumt hat (env_reset).
@@ -72,7 +77,7 @@ trap 'rm -f "$EV_MARKE" 2>/dev/null; ev_bruecke_start' EXIT
 # Upgrade-Marke nach der gemeinsamen Regel (Frage 112, 19.11.2026): Codezeilen wortgleich mit dem
 # Stammblock Werkzeuge/gemeinsam/takt_upgrade_marke.txt (Minutentakt), hier aber als Bedingung statt
 # "exit 0". UPGM_GILT=1 heisst: eine Aktualisierung laeuft - die Marke enthaelt eine Unixzeit, die nicht
-# in der Zukunft liegt und juenger als 3600 s ist. Eine aeltere Marke, eine aus der Zukunft und eine
+# mehr als 300 s in der Zukunft liegt und juenger als 3600 s ist. Eine aeltere Marke, eine aus der Zukunft und eine
 # ohne Unixzeit gelten nicht; liefert die Uhr keine Zahl, gilt sie (geschlossen ausfallen). Bis 0.9.63
 # galt hier jede liegende Marke, gleich wie alt und welchen Inhalts.
 UPGM_MARKE="$EV_MARKE"
@@ -81,8 +86,9 @@ if [ -f "$UPGM_MARKE" ]; then
     upgm_jetzt=$(date +%s 2>/dev/null); upgm_seit=$(cat "$UPGM_MARKE" 2>/dev/null)
     case "$upgm_seit" in ''|*[!0-9]*) upgm_seit=0 ;; esac
     case "$upgm_jetzt" in ''|*[!0-9]*|0) UPGM_GILT=1 ;; esac
-    if [ "$UPGM_GILT" = 0 ] && [ "$upgm_seit" -le "$upgm_jetzt" ] && [ $((upgm_jetzt - upgm_seit)) -lt 3600 ]; then UPGM_GILT=1; fi
+    if [ "$UPGM_GILT" = 0 ] && [ "$upgm_seit" -le $((upgm_jetzt + 300)) ] && [ $((upgm_jetzt - upgm_seit)) -lt 3600 ]; then UPGM_GILT=1; fi
 fi
+if [ "$UPGM_GILT" != 1 ] && upgrade_daten_dieser_lauf "$UPGD_ORDNER" "$UPGD_WURZEL" "$(dirname "$0")"; then UPGM_GILT=1; fi
 if [ "$UPGM_GILT" != 1 ]; then
     if [ -e "$EV_MARKE" ]; then
         echo "<WARNING> Die Marke einer laufenden Aktualisierung ($EV_MARKE) gilt nicht: sie ist eine"
@@ -172,4 +178,6 @@ if [ -d "$SICHER" ] && [ -n "$(ls -A "$SICHER" 2>/dev/null)" ]; then
 else
     echo "<INFO> Keine gesicherte Konfiguration gefunden."
 fi
+# [upgrade_daten] Alles ist zurueckgespielt: den Stand fuer den Abbruchfall abraeumen.
+if command -v upgrade_daten_fertig >/dev/null 2>&1; then upgrade_daten_fertig "$UPGD_ORDNER" "$UPGD_WURZEL"; fi
 exit 0
