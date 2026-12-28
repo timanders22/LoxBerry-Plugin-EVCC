@@ -705,7 +705,9 @@ function ev_config_write($cfg, $lade_behalten = true)
 
     // Die Datei traegt Token und moeglicherweise das EVCC-Passwort: 0600,
     // und zwar schon, bevor ein Byte Inhalt darin steht (C7).
+    $eben_ein = !empty($cfg['wache_lb_melden']) && empty(ev_config(false)['wache_lb_melden']);
     if (!ev_datei_schreiben($p['config'], $js, 0600)) { return false; }
+    if ($eben_ein) { meld_merker_schreiben(ev_wache_runde_datei(), '|', 0600); }     // '|': eingeschaltet, noch niemand genannt
 
     /* Die Zweitschrift wird erst JETZT erneuert - nach einem vollstaendig
      * geschriebenen Ziel - und nur mit einem Stand, der ein Aktionstoken
@@ -1148,6 +1150,7 @@ function ev_state($force = false, $hoechstalter = null, $zeit = 8)
         $c = json_decode((string) file_get_contents($cache), true);
         if (is_array($c) && isset($c['ok'])) { return $c; }
     }
+    $beginn = time();
     $a = ev_http('/api/state', 'GET', null, (int) $zeit);
     $st = array('ok' => 0, 'stand' => 0, 'fehler' => '', 'fehlernr' => 0, 'roh' => array());
     if (!$a['ok']) {
@@ -1239,6 +1242,7 @@ function ev_state($force = false, $hoechstalter = null, $zeit = 8)
     $ev_alt = is_file($cache) ? json_decode((string) @file_get_contents($cache), true) : null;
     if (is_array($ev_alt) && isset($ev_alt['roh']['lox'])) { $d['lox'] = $ev_alt['roh']['lox']; }
     $st = array('ok' => 1, 'stand' => time(), 'fehler' => '', 'fehlernr' => 0, 'roh' => $d);
+    if (ev_angehalten() && (int) @filemtime(ev_angehalten_datei()) < $beginn) { @unlink(ev_angehalten_datei()); }
     ev_datei_schreiben($cache, (string) json_encode($st), 0664);
     ev_log_wenn_neu('abruf', 'ok, ' . count($d) . ' Felder');
     return $st;
@@ -2154,6 +2158,19 @@ function ev_dienst_version()
     return $z !== '' ? $z : '-';
 }
 
+/** Merker "mit dem Knopf angehalten". Er liegt in /tmp: systemctl stop gilt nur bis zum naechsten Hochfahren. */
+function ev_angehalten_datei()
+{
+    return ev_paths()['tmp'] . '/evcc_angehalten';
+}
+
+/** Steht EVCC, weil es im Plugin angehalten wurde? Gilt bis zum Start oder bis EVCC wieder antwortet. */
+function ev_angehalten()
+{
+    clearstatcache(true, ev_angehalten_datei());
+    return is_file(ev_angehalten_datei());
+}
+
 /**
  * Dienst steuern. Erlaubt sind genau die drei Unterbefehle, fuer die
  * postroot.sh eine sudo-Regel angelegt hat - nichts wird zusammengesetzt.
@@ -2173,6 +2190,12 @@ function ev_dienst($befehl)
         @exec('sudo -n /usr/bin/systemctl ' . $befehl . ' evcc 2>&1', $aus, $rc);
     }
     ev_log('Dienst ' . $befehl . ' -> ' . ($rc === 0 ? 'ok' : 'Fehler: ' . implode(' ', $aus)));
+    if ($befehl !== 'stop') {
+        @unlink(ev_angehalten_datei());
+    } elseif ($rc === 0) {
+        ev_tmpdir();
+        @file_put_contents(ev_angehalten_datei(), time() . "\n");
+    }
     return array($rc === 0 ? 1 : 0, trim(implode(' ', $aus)));
 }
 
@@ -5399,16 +5422,20 @@ function ev_sicherung_nachziehen($neu, $jetzt, $r)
  * Ab Werk aus (Ausgabeart 'aus'). Angesagt werden nur Ereignisse, die ein Mensch hoeren will - nie ein Wert
  * im Takt:
  *   ausfall      EVCC liefert seit 5 Minuten keine Daten (nur nachdem es in diesem Lauf schon einmal
- *                geantwortet hat; nach einem Neustart des LoxBerry beginnt das neu), einmal je Ausfall;
- *   startfehler  EVCC antwortet, meldet aber einen Startfehler (FEHLER_NR 5), einmal je Auftreten;
+ *                geantwortet hat; nach einem Neustart des LoxBerry beginnt das neu), einmal je Ausfall. Es
+ *                zaehlt nur beobachtete Zeit; mit dem Knopf angehalten ist kein Ausfall;
+ *   startfehler  EVCC antwortet, meldet aber einen Startfehler (FEHLER_NR 5), einmal je Auftreten - vorbei
+ *                ist er erst nach 5 Minuten mit Antworten ohne Startfehler;
  *   fertig       ein Ladepunkt hoert auf zu laden, das Fahrzeug steckt noch und hat seine Ladegrenze erreicht
  *                (Fahrzeug-SoC >= Ladegrenze, beide bekannt). Ohne Fahrzeug-SoC keine Ansage: eine Pause im
  *                PV-Modus sieht sonst genauso aus.
- * Jeder Anlass ist einzeln abwaehlbar; hoechstens eine Ansage je Anlass (Ladeende: je Ladepunkt) in 30 min,
- * eine gesperrte Ansage wird NICHT nachgeholt. Aus dem Abrufdienst, NACH Zeile und MQTT; die LoxBerry-Meldung
+ * Jeder Anlass ist einzeln abwaehlbar; hoechstens eine Ansage je Anlass (Ladeende: je Ladepunkt) in 30 min.
+ * Fiel ein Ausfall oder Startfehler in die Sperre und haelt er an, kommt er danach (ev_meld_nachholen()); ein
+ * Ladeende wird nicht nachgeholt. Aus dem Abrufdienst, NACH Zeile und MQTT; die LoxBerry-Meldung
  * der Schreiber-Wache laeuft unabhaengig davon weiter. Ins Protokoll kommt nur das Ergebnis, nie der Text
  * (Nr. 18). Der Merker liegt im Zwischenspeicher (<tmp>/ansage.json) und wird nur bei einer Aenderung
- * geschrieben.
+ * geschrieben; was einen Neustart uebersteht, steht dazu im Datenordner (startfehler_gemeldet, ausfall_gemeldet,
+ * evcc_gesehen).
  */
 if (!defined('EV_ANSAGE_SPERRE_S')) { define('EV_ANSAGE_SPERRE_S', 1800); }
 if (!defined('EV_ANSAGE_AUSFALL_S')) { define('EV_ANSAGE_AUSFALL_S', 300); }
@@ -5503,19 +5530,12 @@ function ev_ansage_warte($fn)
 {
     $d = ev_paths()['datadir'];
     if (!is_dir($d)) { @mkdir($d, 0775, true); }
-    $f = $d . '/ansage_warte.json';
-    $h = @fopen($f, 'c+');
-    if ($h === false) { return null; }
-    if (!flock($h, LOCK_EX)) { fclose($h); return null; }
+    $h = meld_auf($d . '/ansage_warte.json');
+    if ($h === null) { return null; }
     $alt = json_decode((string) stream_get_contents($h), true);
     list($neu, $erg) = call_user_func($fn, is_array($alt) ? $alt : array());
-    rewind($h);
-    ftruncate($h, 0);
-    fwrite($h, (string) json_encode($neu));
-    fflush($h);
-    flock($h, LOCK_UN);
+    meld_fuellen($h, $neu);
     fclose($h);
-    @chmod($f, 0600);
     return $erg;
 }
 
@@ -5611,11 +5631,11 @@ function ev_ansage_direkt($text, array $e = array(), $tts = null)
  * Der Sender: eigene Sperre, nimmt die Warteliste und spricht nach den Regeln. "aus" und "kein Ziel eingerichtet" hinterlassen keine Zeile;
  * ein gescheitertes Ziel genau eine je Aenderung (ab Werk EIN darf kein Protokoll vollaufen). Text und Token stehen nie im Protokoll.
  */
-function ev_ansage_senden($jetzt = null)
+function ev_ansage_senden($jetzt = null, $noch = 20)
 {
     $d = ev_paths()['datadir'];
     if (!is_dir($d)) { @mkdir($d, 0775, true); }
-    $fh = @fopen($d . '/ansage_senden.lock', 'c');
+    $fh = @fopen(meld_ort($d . '/ansage_senden.lock'), 'c');
     if ($fh === false || !flock($fh, LOCK_EX | LOCK_NB)) { return 'laeuft'; }
     $erg = 'nichts';
     $l = ev_ansage_warte(function ($alt) { return array(array(), $alt); });
@@ -5624,6 +5644,7 @@ function ev_ansage_senden($jetzt = null)
     foreach (is_array($l) ? $l : array() as $e) {
         if (is_array($e) && isset($e['zeit']) && $jetzt - (int) $e['zeit'] <= EV_ANSAGE_HOECHSTALTER) { $frisch[] = $e; }
     }
+    $frisch = meld_ueberholt($frisch);
     if ($frisch) {
         $conf = ev_config(false);
         ev_ansage_token_pflegen($conf);
@@ -5637,12 +5658,14 @@ function ev_ansage_senden($jetzt = null)
             $lage = $a['r']['stand'] === 1 ? 'gesprochen' : ansage_kurz($a['r']);
             if ($a['r']['stand'] === 1 || (string) @file_get_contents($merk) !== $lage) { ev_log('Ansage: ' . ansage_regel_kurz($a)); }
             @file_put_contents($merk, $lage);
-        } elseif ($a['regel'] !== 'AUS' && $a['regel'] !== 'KEIN_ZIEL') {
+        } elseif (!in_array($a['regel'], array('AUS', 'KEIN_ZIEL', 'KEIN_TEXT'), true)) {     // KEIN_TEXT: alles war nur fuer SignalBot
             ev_log('Ansage entfaellt: ' . ansage_regel_kurz($a));
         }
     }
     flock($fh, LOCK_UN);
     fclose($fh);
+    // was waehrend des Sendens dazukam, traf auf die Sperre
+    if ($noch > 0 && ev_ansage_warte(function ($alt) { return array($alt, count($alt)); })) { ev_ansage_senden($jetzt, $noch - 1); }
     return $erg;
 }
 
@@ -5697,17 +5720,26 @@ function ev_ansage_satz($schluessel, array $werte)
 
 /**
  * Aus dem Abrufdienst, nach Zeile und MQTT. $werte: ev_werte(). Rueckgabe array(versucht, gescheitert).
- * Der Merker haelt: ob EVCC in diesem Lauf schon geantwortet hat, ob der laufende Ausfall angesagt ist, ob
- * der Startfehler schon gemeldet ist, je Ladepunkt "laedt" und die Sperre je Anlass - nie Text oder Token.
+ * Der Merker haelt: ob EVCC schon einmal geantwortet hat, ob der laufende Ausfall angesagt ist, ob
+ * der Startfehler schon gemeldet ist und je Ladepunkt "laedt" - nie Text oder Token.
  */
 function ev_ansage_takt(array $werte, $jetzt = null)
 {
     $jetzt = $jetzt === null ? time() : (int) $jetzt;
     $cfg = ev_config(false);
     $datei = ev_tmpdir() . '/ansage.json';
+    $datei_sf = ev_paths()['datadir'] . '/startfehler_gemeldet';
+    $datei_ag = ev_paths()['datadir'] . '/ausfall_gemeldet';
+    $datei_gs = ev_paths()['datadir'] . '/evcc_gesehen';
+    $w = function ($name) use ($werte) { return isset($werte[$name]['wert']) ? $werte[$name]['wert'] : null; };
+    $ok = (int) $w('ok') === 1;
+    $gs = meld_merker_lesen($datei_gs);
+    $je = $ok || (int) $w('ts') > 0;     // 0: noch nie
+    if ($je && $gs === '') { meld_merker_schreiben($datei_gs, $gs = '1', 0600); }
     if (!ev_ansage_an($cfg) && !ev_meld_aktiv($cfg)) {     // 0.9.66: auch fuer die Meldung an SignalBot
         /* Aus: nichts sagen, nichts merken - sonst kaeme beim Einschalten ein alter Zustand. */
         if (is_file($datei)) { @unlink($datei); }
+        foreach (array($datei_sf, $datei_ag) as $f) { meld_merker_schreiben($f, ''); }
         return array(0, 0);
     }
     $fh = @fopen(ev_tmpdir() . '/ansage.lock', 'ce');
@@ -5719,55 +5751,80 @@ function ev_ansage_takt(array $werte, $jetzt = null)
     $m = $roh === '' ? array() : json_decode($roh, true);
     if (!is_array($m)) { $m = array(); }
     $alt_js = json_encode($m);
-    $w = function ($name) use ($werte) { return isset($werte[$name]['wert']) ? $werte[$name]['wert'] : null; };
     $ohne = function ($name) use ($werte) { return !isset($werte[$name]) || !empty($werte[$name]['ohne']); };
-    $ok = (int) $w('ok') === 1;
-    $faelle = array();     // array(Anlass, Sperrschluessel, Satz, Name im Protokoll)
+    $faelle = array();     // array(Anlass, Sperrschluessel, Satz, Wege beim Nachholen)
 
-    /* Ausfall: erst wenn EVCC in diesem Lauf schon geantwortet hat (sonst ist es Einrichtung, kein Ausfall). */
-    if ($ok) {
-        $m['ok_gesehen'] = 1;
-        $m['ausfall_gesagt'] = 0;
-    } elseif (!empty($m['ok_gesehen']) && empty($m['ausfall_gesagt'])
-              && (int) $w('alter_s') >= EV_ANSAGE_AUSFALL_S && (int) $w('alter_s') < 99999) {
-        $m['ausfall_gesagt'] = 1;
-        $faelle[] = array('ausfall', 'ausfall',
-            ev_ansage_satz('DURCHSAGE.TEXT_AUSFALL', array((int) floor((int) $w('alter_s') / 60))), 'Ausfall');
+    /* Ausfall: erst wenn EVCC schon einmal geantwortet hat (sonst ist es Einrichtung, kein Ausfall). */
+    if (!isset($m['ausfall']) || !is_array($m['ausfall'])) {
+        $vor = empty($m['ausfall_gesagt']) && meld_merker_lesen($datei_ag) === '' ? 0 : 1;
+        $m['ausfall'] = array('z' => $vor, 's' => $jetzt, 'g' => $vor);
     }
+    unset($m['ausfall_gesagt']);
+    if ($ok || $gs !== '') { $m['ok_gesehen'] = 1; }
+    if (!$ok && !empty($m['ok_gesehen']) && $gs === '') { meld_merker_schreiben($datei_gs, '1', 0600); }
+    $stand = 0;
+    if ($ok || ev_angehalten() || !ev_meld_will('ausfall', $cfg)) {
+        if (!empty($m['ausfall']['z'])) { $m['ausfall'] = array('z' => 0, 's' => $jetzt, 'g' => 0); }
+    } elseif (!empty($m['ok_gesehen'])) {
+        list($m['ausfall'], $tat) = meld_flanke($m['ausfall'], true, EV_ANSAGE_AUSFALL_S, $jetzt);
+        $stand = $tat === 'stoerung' ? 2 : (int) $m['ausfall']['g'];
+    }
+    $weg = ev_meld_nachholen('ausfall', $stand, $jetzt);
+    if ($stand === 2 || $weg !== '') {
+        $dauer = (int) $w('alter_s') < 99999 ? (int) $w('alter_s') : $jetzt - (int) $m['ausfall']['s'];
+        $faelle[] = array('ausfall', 'ausfall', ev_ansage_satz('DURCHSAGE.TEXT_AUSFALL', array((int) floor($dauer / 60))), $weg);
+    }
+    $ag = empty($m['ausfall']['g']) ? '' : '1';
+    if (meld_merker_lesen($datei_ag) !== $ag) { meld_merker_schreiben($datei_ag, $ag, 0600); }
 
     /* Startfehler: nur aus einer Antwort von EVCC (FEHLER_NR 0, 4 oder 5) - ein Abruffehler dazwischen
      * setzt den Merker nicht zurueck. */
     $nr = (int) $w('fehler_nr');
-    if (in_array($nr, array(0, 4, 5), true)) {
-        $fatal = $nr === 5 ? 1 : 0;
-        if ($fatal && empty($m['fatal'])) {
-            $faelle[] = array('startfehler', 'startfehler', ev_ansage_satz('DURCHSAGE.TEXT_START', array()), 'Startfehler');
+    $sf = meld_merker_lesen($datei_sf);
+    if (!ev_meld_will('startfehler', $cfg)) {
+        ev_meld_nachholen('startfehler', 0, $jetzt);
+        unset($m['fatal'], $m['fatal_weg']);
+        if ($sf !== '') { meld_merker_schreiben($datei_sf, ''); }
+    } elseif (in_array($nr, array(0, 4, 5), true)) {
+        $gesagt = !empty($m['fatal']) || $sf !== '';
+        if ($nr === 5) {
+            unset($m['fatal_weg']);
+            $weg = ev_meld_nachholen('startfehler', $gesagt ? 1 : 2, $jetzt);
+            if (!$gesagt || $weg !== '') { $faelle[] = array('startfehler', 'startfehler', ev_ansage_satz('DURCHSAGE.TEXT_START', array()), $weg); }
+        } elseif ($gesagt && !isset($m['fatal_weg'])) {
+            $m['fatal_weg'] = $jetzt;
         }
-        $m['fatal'] = $fatal;
+        $m['fatal'] = $nr === 5 || ($gesagt && abs($jetzt - (int) $m['fatal_weg']) < EV_ANSAGE_AUSFALL_S) ? 1 : 0;
+        if ($m['fatal'] === 0) {
+            unset($m['fatal_weg']);
+            ev_meld_nachholen('startfehler', 0, $jetzt);
+        }
+        if ($sf !== ($m['fatal'] ? '1' : '')) { meld_merker_schreiben($datei_sf, $m['fatal'] ? '1' : '', 0600); }
     }
 
-    /* Ladeende je Ladepunkt: laedt 1 -> 0, Fahrzeug steckt, SoC >= Ladegrenze (beide bekannt). */
+    /* Ladeende je Ladepunkt: laedt 1 -> 0, dasselbe Fahrzeug steckt, SoC >= Ladegrenze (beide bekannt). Der Merker traegt beim Laden den Namen. */
     $lp_alt = (isset($m['lp']) && is_array($m['lp'])) ? $m['lp'] : array();
     $lp_neu = array();
     for ($i = 1; $i <= EV_LADEPUNKTE; $i++) {
         $pre = 'lp' . $i . '_';
-        $vor = isset($lp_alt[$i]) ? (int) $lp_alt[$i] : -1;
+        $vor = isset($lp_alt[$i]) ? $lp_alt[$i] : -1;
         if (!$ok || $ohne($pre . 'laedt')) {
             if ($ok) { continue; }                  // Ladepunkt nicht da: vergessen
             if ($vor !== -1) { $lp_neu[$i] = $vor; } // kein frischer Stand: Merker behalten
             continue;
         }
         $laedt = (int) $w($pre . 'laedt') === 1 ? 1 : 0;
-        $lp_neu[$i] = $laedt;
-        if ($vor === 1 && $laedt === 0 && (int) $w($pre . 'verbunden') === 1
+        $name = $ohne($pre . 'fahrzeug_name') ? '' : trim((string) $w($pre . 'fahrzeug_name'));
+        if ($name === '0') { $name = ''; }
+        $lp_neu[$i] = $laedt === 1 && $name !== '' ? $name : $laedt;
+        if (($vor === 1 || (is_string($vor) && ($name === '' || $vor === $name))) && $laedt === 0 && (int) $w($pre . 'verbunden') === 1
             && !$ohne($pre . 'fahrzeug_soc') && !$ohne($pre . 'limit_soc')) {
             $soc = (float) $w($pre . 'fahrzeug_soc');
             $lim = (float) $w($pre . 'limit_soc');
             if ($soc > 0 && $lim > 0 && $soc >= $lim) {
-                $name = $ohne($pre . 'fahrzeug_name') ? '' : trim((string) $w($pre . 'fahrzeug_name'));
-                if ($name === '' || $name === '0') { $name = sprintf(ev_t('DURCHSAGE.LADEPUNKT'), $i); }
+                if ($name === '') { $name = sprintf(ev_t('DURCHSAGE.LADEPUNKT'), $i); }
                 $faelle[] = array('fertig', 'fertig|lp' . $i,
-                    ev_ansage_satz('DURCHSAGE.TEXT_FERTIG', array($name, (int) round($soc))), 'Ladeende Ladepunkt ' . $i);
+                    ev_ansage_satz('DURCHSAGE.TEXT_FERTIG', array($name, (int) round($soc))), '');
             }
         }
     }
@@ -5777,9 +5834,9 @@ function ev_ansage_takt(array $werte, $jetzt = null)
     $anl = ev_ansage_anlaesse();
     $legen = array();
     foreach ($faelle as $f) {
-        list($anlass, $schl, $satz) = $f;
+        list($anlass, $schl, $satz, $weg) = $f;
         if (!ev_meld_will($anlass, $cfg)) { continue; }    // abgewaehlt (Ansage und Meldung an SignalBot, 0.9.66)
-        $legen[] = array('schluessel' => $schl, 'text' => $satz);
+        $legen[] = array('schluessel' => $schl, 'text' => $satz) + ($weg !== '' ? array('weg' => $weg) : array());
         $n++;
     }
     if ($legen) {
@@ -5794,6 +5851,19 @@ function ev_ansage_takt(array $werte, $jetzt = null)
     @flock($fh, LOCK_UN);
     @fclose($fh);
     return array($n, $fehl);
+}
+
+/** Fiel eine Stoerung in die Sperre und haelt sie an: die Wege, auf denen sie jetzt noch einmal zu legen ist (meld_nachholen()). */
+function ev_meld_nachholen($s, $stand, $jetzt)
+{
+    if (!function_exists('meld_nachholen')) { return ''; }
+    $d = ev_paths()['datadir'];
+    return meld_nachholen($s, $stand, $jetzt, $d, function () use ($d, $s) {
+        $c = ev_config(false);
+        $a = (string) strtok($s, '|:');
+        return array('block' => ev_meld_block($c), 'm' => ev_meld_block($c)['sperre_min'], 'a' => ev_ansage_regeln($c)['sperre_min'], 'ordner' => $d,
+            'ansage' => ev_ansage_anlass_sprache($a, $c) && ansage_hoerbar(ev_tts($c), ev_ansage_regeln($c), ev_ansage_k()));
+    });
 }
 
 /** Die Zeile im Reiter Test: 1 Haken, 0 Kreuz, -1 Hinweis (aus). Der Text ist maskiert (Modul). */
@@ -5822,8 +5892,8 @@ function ev_pruefe_ansage($cfg = null)
  *     sonst hoechstens eine je Fenster,
  *   - in der Antwort (;SCHREIBER=n),
  *   - im Reiter Test (die Schreiber der letzten 24 h mit Zeitpunkt und Anzahl),
- *   - bei einer neuen Runde und nur mit wache_lb_melden (ab Werk aus) als
- *     LoxBerry-Meldung.
+ *   - nur mit wache_lb_melden (ab Werk aus) als LoxBerry-Meldung, wenn in der
+ *     Runde ein Schreiber steht, der noch nicht gemeldet ist (ev_wache_lb_runde()).
  * Abgewiesen wird dadurch NICHTS (melden ab Werk an, Entscheidung Nr. 25). Der
  * Trockenlauf (&probe=1) merkt sich nichts, prueft aber die Sperre wie echt.
  *
@@ -6117,13 +6187,32 @@ function ev_wache_lb_melden($text)
             . 'notify_ext() ist hier nicht vorhanden - gemeldet wird nur im Protokoll.');
         return false;
     }
-    notify_ext(array(
+    return meld_glocke(array(
         'PACKAGE'  => ev_paths()['plugin'],
         'NAME'     => 'EVCC',
         'MESSAGE'  => (string) $text,
         'SEVERITY' => 4,
     ));
-    return true;
+}
+
+/** Die gemeldeten Schreiber der Wache, im Datenordner: sie ueberstehen Neustart und Update. */
+function ev_wache_runde_datei()
+{
+    return ev_paths()['datadir'] . '/wache_runde';
+}
+
+/**
+ * Die mit einer LoxBerry-Meldung schon genannten Schreiber; $neu ergaenzt sie. $f: ev_wache_runde_datei(), $m: der
+ * fortgeschriebene Merker. Vergessen werden sie, wenn die Meldung aus ist (!$an) oder 24 h lang nur ein Schreiber da war.
+ */
+function ev_wache_lb_runde($f, $an, array $m, $jetzt, array $neu = array())
+{
+    $alt = meld_merker_lesen($f);
+    $x = empty($m['schreiber']) ? array() : reset($m['schreiber']);
+    $allein = isset($x['erst']) && count($m['schreiber']) < 2 && $jetzt - (int) $x['erst'] >= EV_WACHE_AUFBEWAHREN_S;
+    $l = $an && !$allein ? array_slice(array_unique(array_merge(array_filter(explode('|', $alt)), $neu)), -50) : array();
+    if (implode('|', $l) !== $alt) { meld_merker_schreiben($f, implode('|', $l), 0600); }
+    return $l;
 }
 
 /**
@@ -6136,6 +6225,8 @@ function ev_wache_merken($von, $ip, $art, $abgewiesen, array $w)
     $fenster_s = 60 * (int) $w['wache_fenster_min'];
     $jetzt = time();
     $f = ev_wache_datei();
+    $gesagt_datei = ev_wache_runde_datei();
+    $an = (int) $w['wache_lb_melden'] === 1;
     $erg = null;
     $fh = ev_wache_oeffnen($f);
     if ($fh !== false) {
@@ -6158,10 +6249,12 @@ function ev_wache_merken($von, $ip, $art, $abgewiesen, array $w)
                 $m = array();
             }
             list($m2, $fenster, $melden, $neu) = ev_wache_fortschreiben($m, $von, $ip, $art, $abgewiesen, $jetzt, $fenster_s);
+            $m2['lb_datei'] = 1;     // ohne dieses Feld ist die Runde im Merker schon gemeldet
             $inhalt = (string) json_encode($m2);
             if ($inhalt !== '' && ftruncate($fh, 0) && rewind($fh)
                     && fwrite($fh, $inhalt) === strlen($inhalt) && fflush($fh)) {
-                $erg = array($fenster, $melden, $neu);
+                $erg = array($fenster, $melden, ev_wache_lb_runde($gesagt_datei, $an, $m2, $jetzt,
+                    empty($m['lb_datei']) && !empty($m['runde']) && meld_merker_lesen($gesagt_datei) === '' ? explode('|', (string) $m['runde']) : array()));
             }
             flock($fh, LOCK_UN);
         }
@@ -6177,16 +6270,15 @@ function ev_wache_merken($von, $ip, $art, $abgewiesen, array $w)
     if (is_file(ev_tmpdir() . '/letzte_wache_merker.txt')) {
         ev_log_wenn_neu('wache_merker', 'Der Merker der Schreiber-Wache ist wieder lesbar.');
     }
-    list($fenster, $melden, $neu) = $erg;
+    list($fenster, $melden, $gesagt) = $erg;
     $aus['anzahl'] = count($fenster);
     if ($melden) {
         $text = 'Schreiber-Wache: ' . count($fenster) . ' Schreiber in den letzten '
               . (int) $w['wache_fenster_min'] . ' min - ' . ev_wache_text($fenster)
               . ((int) $w['wache_sperren_ein'] === 1 ? '.' : '. Nichts abgewiesen (Sperren aus).');
         ev_log($text);
-        if ($neu && (int) $w['wache_lb_melden'] === 1) {
-            ev_wache_lb_melden($text);
-        }
+        $runde = explode('|', $m2['runde']);
+        if ($an && array_diff($runde, $gesagt) && ev_wache_lb_melden($text)) { ev_wache_lb_runde($gesagt_datei, true, $m2, $jetzt, $runde); }
     }
     return $aus;
 }
@@ -6489,10 +6581,13 @@ function ev_gesund_lage()
     $offen = '';
     if ($alter < 0 && $hier && !is_file('/usr/bin/evcc')) {
         $offen = ev_t('GESUND.KEIN_EVCC');
-    } elseif ($e['einrichtung'] === 0) {
+    } elseif ($e['einrichtung'] === 0 && $e['fatal'] === '') {
         $offen = ev_t('GESUND.EVCC_LEER');
     }
-    if ($offen !== '') {
+    if (ev_angehalten()) {
+        $offen = '';
+        $b[] = gesund_b_dienst(false, false);
+    } elseif ($offen !== '') {
         $b[] = gesund_b_einrichten($offen);
     } else {
         /* abruf.lock entsteht beim ersten Lauf nach dem Hochfahren (/tmp) - so lange wird schon gefragt. */
@@ -6669,6 +6764,8 @@ function ev_wache_anwenden($aktion, $klar, $von, $probe, $ip)
         if (!$m['merker']) {
             $zusatz .= ';WACHE=MERKER';
         }
+    } elseif (!$probe) {
+        ev_wache_lb_runde(ev_wache_runde_datei(), false, array(), time());
     }
     return array($zusatz, $abweisen);
 }
@@ -7250,7 +7347,7 @@ function ev_meld_aktiv($cfg = null)
 function ev_meld_will($a, $cfg = null)
 {
     if ($cfg === null) { $cfg = ev_config(false); }
-    return ev_ansage_anlass_sprache($a, $cfg) || meld_anlass_an(ev_meld_block($cfg), (string) $a);
+    return (ev_ansage_anlass_sprache($a, $cfg) && ansage_hoerbar(ev_tts($cfg), ev_ansage_regeln($cfg), ev_ansage_k())) || meld_anlass_an(ev_meld_block($cfg), (string) $a);
 }
 
 /** Der Kontext des Moduls: Datenordner (data/plugins/<ordner>, daraus der Absender) und Texte - wie bei der Ansage. */

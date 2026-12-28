@@ -9,6 +9,19 @@ Weg nach Loxone: EVCC rechnet in Watt und veröffentlicht unter eigenen Namen,
 der Energiemanager will Kilowatt an vier bestimmten Anschlüssen. Dieses Plugin
 ist der Übersetzer dazwischen.
 
+## Neu in 0.9.72
+
+- **EVCC angehalten ist kein Ausfall:** Wer EVCC im Reiter Test selbst anhält, bekommt keine Meldung mehr, EVCC liefere keine Daten. Der Healthcheck nennt diesen Zustand jetzt einen Hinweis, keinen Fehler. Startet EVCC wieder, gilt die Überwachung wie zuvor.
+- **Ausfall erst nach fünf beobachteten Minuten:** Nach einem Neustart des LoxBerry oder einer langen Pause genügt ein einzelner Fehlversuch nicht mehr für eine Meldung. Die Zeit, in der der LoxBerry aus war, zählt nicht mit.
+- **Ausfall nach einem Neustart:** Kommt EVCC nach einem Neustart des LoxBerry nicht mehr hoch, wird das jetzt nach fünf Minuten gemeldet. Bisher blieb es still, bis EVCC wieder einmal geantwortet hatte. War der Ausfall schon vor dem Neustart gemeldet, kommt er nicht noch einmal.
+- **Startfehler nur einmal gemeldet:** Derselbe Startfehler von EVCC wird nach einem Neustart des LoxBerry oder einem Update nicht noch einmal gemeldet. Neu gemeldet wird erst, wenn EVCC dazwischen mindestens fünf Minuten fehlerfrei lief.
+- **Healthcheck und Startfehler:** Meldet EVCC einen Startfehler, zeigt der Healthcheck ihn jetzt immer an. Bisher stand dort unter Umständen nur, dass noch etwas einzurichten sei.
+- **Mehrere Schreiber:** Die LoxBerry-Meldung, dass mehrere Programme EVCC steuern, kommt nur noch, wenn ein weiterer Schreiber dazukommt. Bisher kam sie bei jeder Unterbrechung derselben Runde erneut. Vergessen werden die Schreiber erst, wenn einen Tag lang nur einer davon Befehle geschickt hat. Schalten Sie die Meldung ein, während schon mehrere Schreiber Befehle schicken, kommt sie jetzt auch; bisher blieb sie aus.
+- **Ansagen und SignalBot:** Steht dieselbe Meldung mehrfach in der Warteliste, geht sie nur einmal hinaus. Was während einer laufenden Ansage dazukommt, geht gleich danach hinaus und bleibt nicht liegen. Tritt dieselbe Störung kurz nach ihrem Ende wieder ein und hält an, kommt die zweite Meldung, sobald die eingestellte Sperre („Dieselbe Meldung frühestens wieder nach“) vorbei ist; bisher blieb sie aus. Wird eine Meldung eingeschaltet, während die Störung schon besteht, kommt sie nach der üblichen Wartezeit einmal; bisher blieb sie aus. Ist der MQTT-Broker gerade nicht erreichbar, geht die Meldung an SignalBot hinaus, sobald er wieder da ist; bisher ging sie verloren.
+- **„Fertig geladen“ nur für das Auto, das geladen hat:** Ändert sich in EVCC die Reihenfolge der Ladepunkte, während ein Auto lädt, kommt für ein anderes, schon volles Auto keine Meldung mehr.
+- **Healthcheck bei voller oder gesperrter Speicherkarte:** Lassen sich Daten- oder Konfigurationsordner des Plugins nicht beschreiben, nennt der Healthcheck das jetzt als Warnung.
+- **LoxBerry-Benachrichtigung geht nicht mehr verloren:** Nimmt der Webserver des LoxBerry sie gerade nicht an, etwa kurz nach einem Stromausfall, versucht es das Plugin später erneut. Sie zählt im LoxBerry jetzt als Meldung dieses Plugins; bisher zählte sie als Meldung des Systems. Danach richtet sich, ob der LoxBerry dazu eine E-Mail schickt.
+
 ## Neu in 0.9.71
 
 - **Neu – Zustand im Healthcheck des LoxBerry:** Das Plugin meldet dem LoxBerry selbst, ob es arbeitet. Geprüft wird, ob EVCC antwortet, ob es ohne Fehler gestartet ist, ob es einen Ladepunkt führt und ob die Einstellungen des Plugins lesbar sind. Zu sehen ist das in LoxBerry unter *Healthcheck*.
